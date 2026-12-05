@@ -10,8 +10,15 @@ import (
 // by the player with next turn in the ongoing trick
 func GetValidMoves(game *CallBreak) ([]deck.Card, error) {
 
+	if game.RoundNumber < 0 || game.RoundNumber >= NRounds {
+		return nil, fmt.Errorf("game is not in an active round")
+	}
+
 	round := game.Rounds[game.RoundNumber]
 	trick := round.Tricks[round.TrickNumber]
+	if round.TrickNumber < 0 || round.TrickNumber >= NTricks {
+		return nil, fmt.Errorf("round is complete")
+	}
 	next := (trick.Lead + trick.Size) % NPlayers
 	hand := round.Hands[next]
 

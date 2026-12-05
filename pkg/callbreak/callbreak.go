@@ -24,7 +24,8 @@ type Config struct {
 
 func New() *CallBreak {
 	game := &CallBreak{
-		workPermit: make(chan struct{}, 1),
+		workPermit:    make(chan struct{}, 1),
+		stageInterval: time.Second,
 	}
 	go game.updateStage()
 	return game
@@ -127,54 +128,71 @@ func (round *Round) deal() {
 // fires periodically to update the stage of the game
 func (game *CallBreak) updateStage() {
 	// TODO This might need to be configurable for the speed of the game
-	ticker := time.NewTicker(time.Second)
-	for {
-		<-ticker.C
+	interval := game.stageInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for range ticker.C {
 		game.workPermit <- struct{}{}
-		if game.Stage == DONE {
-			break
-		}
-
-		round := &game.Rounds[game.RoundNumber]
-		trick := &round.Tricks[round.TrickNumber]
-		switch game.Stage {
-		case NOTFULL:
-			if game.TotalPlayers == NPlayers {
-				round.deal()
-				game.Stage = DEALT
-			}
-
-		case DEALT:
-			if trick.Size == NPlayers {
-				trick.Size = 0
-				game.Stage = CALLED
-			}
-
-		case CALLED:
-			if trick.Size == NPlayers { // update results
-				winner := trick.Winner()
-				round.Scores[winner] += 1
-				round.TrickNumber += 1
-				if round.TrickNumber < NTricks {
-					round.Tricks[round.TrickNumber].Lead = winner
-				}
-			}
-
-			// next round
-			if round.TrickNumber == NTricks {
-				game.RoundNumber += 1
-				if game.RoundNumber < NRounds {
-					round := &game.Rounds[game.RoundNumber]
-					round.deal()
-					game.Stage = DEALT
-					round.Tricks[round.TrickNumber].Lead = game.RoundNumber % NPlayers
-				} else {
-					log.Infof("Round Scores: %v", round.Scores)
-					game.Stage = DONE
-				}
-			}
-		}
+		game.advanceStageLocked()
+		completed := game.Stage == DONE
 		<-game.workPermit
+		if completed {
+			return
+		}
+	}
+}
+
+// advanceStageLocked performs one polling step. The caller must hold
+// workPermit. Keeping this separate makes the terminal transition and its
+// one-time score settlement testable without waiting for the ticker.
+func (game *CallBreak) advanceStageLocked() {
+	if game.Stage == DONE {
+		return
+	}
+
+	round := &game.Rounds[game.RoundNumber]
+	trick := &round.Tricks[round.TrickNumber]
+	switch game.Stage {
+	case NOTFULL:
+		if game.TotalPlayers == NPlayers {
+			round.deal()
+			game.Stage = DEALT
+		}
+
+	case DEALT:
+		if trick.Size == NPlayers {
+			trick.Size = 0
+			game.Stage = CALLED
+		}
+
+	case CALLED:
+		if trick.Size == NPlayers { // update results
+			winner := trick.Winner()
+			round.Scores[winner] += 1
+			round.TrickNumber += 1
+			if round.TrickNumber < NTricks {
+				round.Tricks[round.TrickNumber].Lead = winner
+			}
+		}
+
+		// next round
+		if round.TrickNumber == NTricks {
+			game.RoundNumber += 1
+			if game.RoundNumber < NRounds {
+				nextRound := &game.Rounds[game.RoundNumber]
+				nextRound.deal()
+				game.Stage = DEALT
+				nextRound.Tricks[nextRound.TrickNumber].Lead = game.RoundNumber % NPlayers
+			} else {
+				log.Infof("Round Scores: %v", round.Scores)
+				game.settleFinalScoresLocked()
+				game.Stage = DONE
+				log.Infof("Final total scores: %v", game.TotalScores)
+			}
+		}
 	}
 }
 
@@ -193,8 +211,14 @@ func (game *CallBreak) Break(token Token, card deck.Card) error {
 	if game.Stage != CALLED {
 		return fmt.Errorf("not a valid stage for this move")
 	}
+	if game.RoundNumber < 0 || game.RoundNumber >= NRounds {
+		return fmt.Errorf("no active round for play")
+	}
 
 	round := &game.Rounds[game.RoundNumber]
+	if round.TrickNumber < 0 || round.TrickNumber >= NTricks {
+		return fmt.Errorf("no active trick for play")
+	}
 	trick := &round.Tricks[round.TrickNumber]
 	next := (trick.Lead + trick.Size) % NPlayers
 
@@ -241,11 +265,17 @@ func (game *CallBreak) Turn(token *Token) int {
 			return i
 		}
 	}
-	return i
+	return NPlayers
 }
 
 func (game *CallBreak) Next() int {
+	if game.Stage == DONE || game.RoundNumber < 0 || game.RoundNumber >= NRounds {
+		return NPlayers
+	}
 	round := game.Rounds[game.RoundNumber]
+	if round.TrickNumber < 0 || round.TrickNumber >= NTricks {
+		return NPlayers
+	}
 	trick := round.Tricks[round.TrickNumber]
 	if trick.Size == NPlayers {
 		return NPlayers
@@ -257,12 +287,15 @@ func (game *CallBreak) Call(token Token, call Score) error {
 	game.workPermit <- struct{}{}
 	defer func() { <-game.workPermit }()
 
-	round := &game.Rounds[game.RoundNumber]
-	trick := &round.Tricks[round.TrickNumber]
-
 	if game.Stage != DEALT {
 		return fmt.Errorf("not a valid move at current stage")
 	}
+	if game.RoundNumber < 0 || game.RoundNumber >= NRounds {
+		return fmt.Errorf("no active round for call")
+	}
+
+	round := &game.Rounds[game.RoundNumber]
+	trick := &round.Tricks[round.TrickNumber]
 
 	next := game.Next()
 	turn := game.Turn(&token)

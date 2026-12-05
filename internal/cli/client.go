@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/prasantadh/callbreak-go/pkg/callbreak"
@@ -186,7 +185,11 @@ func runClient(cmd *cobra.Command, args []string) {
 	updateTicker := time.NewTicker(timeout)
 	renderer := renderer.New()
 	updateC := make(chan callbreak.CallBreak)
-	go func() { renderer.Render(updateC, me) }()
+	renderDone := make(chan struct{})
+	go func() {
+		defer close(renderDone)
+		renderer.Render(updateC, me)
+	}()
 
 	log.Info("before the loop")
 	for {
@@ -194,7 +197,11 @@ func runClient(cmd *cobra.Command, args []string) {
 		case <-updateTicker.C:
 			game := postQuery(token)
 			if game.Stage == callbreak.DONE {
-				os.Exit(0)
+				// Deliver the terminal state to the renderer and wait for its
+				// final frame so the total score is actually shown before exit.
+				updateC <- *game
+				<-renderDone
+				return
 			}
 			go func() { updateC <- *game }()
 		case call := <-renderer.Call():

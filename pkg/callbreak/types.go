@@ -18,13 +18,16 @@ const (
 // CallBreak implements the callbreak game
 type CallBreak struct {
 	// TODO: think about have a token that provides access to all data in game
-	Players      [NPlayers]PlayerId `json:"players"`
-	Rounds       [NRounds]Round     `json:"rounds"`
-	Stage        Stage              `json:"stage"`
-	TotalPlayers int                `json:"totalplayers"`
-	RoundNumber  int                `json:"roundnumber"`
-	workPermit   chan struct{}
-	debug        bool
+	Players       [NPlayers]PlayerId `json:"players"`
+	Rounds        [NRounds]Round     `json:"rounds"`
+	Stage         Stage              `json:"stage"`
+	TotalPlayers  int                `json:"totalplayers"`
+	RoundNumber   int                `json:"roundnumber"`
+	TotalScores   [NPlayers]float64  `json:"totalscores"`
+	Completed     bool               `json:"completed"`
+	workPermit    chan struct{}
+	stageInterval time.Duration
+	debug         bool
 }
 
 type PlayerId struct {

@@ -63,9 +63,18 @@ register| Register a player to the game. On success, response `data` has authent
 
     },
     // round 2, 3, 4, 5
-    "roundnumber": "1" // current round number for the game
+    "roundnumber": 1, // zero-based current round; it is 5 after round 5 finishes
+    "stage": 3,       // 0=not full, 1=dealt/calling, 2=called/playing, 3=done
+    "completed": true,
+    "totalscores": [3.7, 3.4, 4.7, 5.1] // settled five-round totals by player
 }
 ```
+
+When the fifth round is settled, the server writes `totalscores` once and sets
+`stage` to `3` and `completed` to `true`. Subsequent `/query` requests return
+that completed state immediately; they do not restart settlement or block on
+the game lock. While rounds are still in progress, `roundnumber` is the
+zero-based active round and query/call/play behavior remains unchanged.
 
 
 

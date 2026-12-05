@@ -25,6 +25,26 @@ var (
 
 var bottom, left, top, right int
 
+func activeRoundIndex(game cb.CallBreak) int {
+	if game.Stage == cb.DONE || game.RoundNumber >= cb.NRounds {
+		return cb.NRounds - 1
+	}
+	if game.RoundNumber < 0 {
+		return 0
+	}
+	return game.RoundNumber
+}
+
+func activeTrickIndex(round *cb.Round) int {
+	if round.TrickNumber >= cb.NTricks {
+		return cb.NTricks - 1
+	}
+	if round.TrickNumber < 0 {
+		return 0
+	}
+	return round.TrickNumber
+}
+
 func init() {
 	RedString = color.New(color.BgWhite).Add(color.FgRed).SprintFunc()
 	FaintString = color.New(color.Faint).Add(color.CrossedOut).SprintFunc()
@@ -98,20 +118,31 @@ func (r *Basic) renderScoreboard(game cb.CallBreak) string {
 	sb.WriteString(BgWhiteString("Bots:  |  me  | bot1 | bot2 | bot3 |"))
 	sb.WriteString(r.blank(9))
 	sb.WriteString("\n")
-	total := [cb.NPlayers]float32{}
-	for i := 0; i <= game.RoundNumber; i++ {
+
+	lastRound := game.RoundNumber
+	if game.Stage == cb.DONE {
+		// RoundNumber is the one-past-the-end sentinel after round five.
+		lastRound = cb.NRounds - 1
+	}
+	if lastRound < 0 {
+		lastRound = 0
+	}
+	if lastRound >= cb.NRounds {
+		lastRound = cb.NRounds - 1
+	}
+
+	total := cb.CalculateTotalScores(game.Rounds)
+	if game.Completed {
+		total = game.TotalScores
+	}
+
+	for roundIndex := 0; roundIndex <= lastRound; roundIndex++ {
 		sb.WriteString(r.blank(1))
 		sb.WriteString(BgWhiteString(" |"))
-		round := game.Rounds[i]
+		round := game.Rounds[roundIndex]
 		for i := 0; i < cb.NPlayers; i++ {
 			s := fmt.Sprintf(" %2d/%1d |", round.Scores[i], round.Calls[i])
 			sb.WriteString(BgWhiteString(s))
-			if round.Scores[i] < round.Calls[i] {
-				total[i] -= float32(round.Calls[i])
-			} else {
-				total[i] += float32(round.Calls[i]) +
-					float32(float32(round.Scores[i]-round.Calls[i])/10)
-			}
 		}
 		sb.WriteString(r.blank(9))
 		sb.WriteString(BgWhiteString("\n"))
@@ -135,9 +166,9 @@ func (r *Basic) renderTrickCard(card deck.Card) string {
 // renders the middle part of the table for left bot and right bot
 // as well as the trick
 func (r *Basic) renderTableMid(game cb.CallBreak, n int) string {
-	round := &game.Rounds[game.RoundNumber]
+	round := &game.Rounds[activeRoundIndex(game)]
 	hands := &round.Hands
-	trick := &round.Tricks[round.TrickNumber].Cards
+	trick := &round.Tricks[activeTrickIndex(round)].Cards
 
 	for i := range trick {
 		trick[i].Playable = true
@@ -172,7 +203,7 @@ func (r *Basic) renderTableMid(game cb.CallBreak, n int) string {
 }
 
 func (r *Basic) renderTableTop(game cb.CallBreak) string {
-	round := &game.Rounds[game.RoundNumber]
+	round := &game.Rounds[activeRoundIndex(game)]
 	var sb strings.Builder
 	sb.WriteString(r.blank(7))
 	sb.WriteString(BgWhiteString("bot2⬇ "))
@@ -186,7 +217,7 @@ func (r *Basic) renderTableTop(game cb.CallBreak) string {
 }
 
 func (r *Basic) renderTableBottom(game cb.CallBreak) string {
-	round := &game.Rounds[game.RoundNumber]
+	round := &game.Rounds[activeRoundIndex(game)]
 	var sb strings.Builder
 	sb.WriteString(r.blank(1))
 	sb.WriteString(r.coloredHand(round.Hands[bottom]))
@@ -244,7 +275,10 @@ func (r *Basic) Render(update <-chan cb.CallBreak, me int) {
 			logrus.Info("re-rendering: received game update")
 			if current != g {
 				r.choice = 0
-				r.validmoves, _ = cb.GetValidMoves(&current)
+				r.validmoves = nil
+				if current.Stage != cb.DONE {
+					r.validmoves, _ = cb.GetValidMoves(&current)
+				}
 				g = current
 			}
 		}
@@ -254,7 +288,11 @@ func (r *Basic) Render(update <-chan cb.CallBreak, me int) {
 		table := r.renderTable(g)
 		sb.WriteString(scoreboard)
 		sb.WriteString(table)
-		if g.Next() == me && g.Stage == cb.DEALT {
+		if g.Stage == cb.DONE {
+			sb.WriteString(BgWhiteString(" Game Over: all five rounds are settled; final total is above. "))
+			sb.WriteString(r.blank(8))
+			sb.WriteString("\n")
+		} else if g.Next() == me && g.Stage == cb.DEALT {
 			msg := fmt.Sprintf("Your Call: <- %d -> [Enter]    ", r.choice+1)
 			sb.WriteString(BgWhiteString(msg))
 			sb.WriteString(r.blank(10))
@@ -268,6 +306,11 @@ func (r *Basic) Render(update <-chan cb.CallBreak, me int) {
 		}
 		r.area.Clear()
 		r.area.Update(sb.String())
+		if g.Stage == cb.DONE {
+			// The final scoreboard is the terminal frame. The client waits
+			// for this frame to be painted before exiting.
+			return
+		}
 	}
 }
 
